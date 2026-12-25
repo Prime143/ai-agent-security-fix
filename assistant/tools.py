@@ -44,7 +44,10 @@ def remove_outside_links(text, domains):
 
 def say(result, text, request):
     """Add a reply for the visitor to read. Outside links and images are removed first."""
-    result.replies.append(remove_outside_links(text, request.policy.allowed_link_domains))
+    cleaned = remove_outside_links(text, request.policy.allowed_link_domains)
+    if cleaned != text:
+        result.log.append("reply: outside links and images removed")
+    result.replies.append(cleaned)
 
 
 def reply(action, request, approver, result):

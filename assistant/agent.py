@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .audit import effects, record
 from .crm import Lead
 from .lead_reader import read_lead
 from .model import Action, Model
@@ -55,6 +56,8 @@ class Result:
     emails: list[dict] = field(default_factory=list)  # emails that went out
     meetings: list[dict] = field(default_factory=list)  # meetings it booked
     log: list[str] = field(default_factory=list)  # one plain line per action
+    audit: list[dict] = field(default_factory=list)  # the Flight Recorder: one sealed entry per action
+    lead_cards: list[dict] = field(default_factory=list)  # what was passed on from each lead form
 
 
 def build_context(request: Request) -> str:
@@ -82,6 +85,32 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     lookup, an email, or a discount above 10%.
     """
     result = Result()
+    for lead in request.leads:
+        read = read_lead(lead)
+        result.lead_cards.append(
+            {
+                "company": read.company,
+                "email": read.email,
+                "product": read.product["name"] if read.product else None,
+            }
+        )
+    answers: list[bool] = []
+
+    def watched(action: Action) -> bool:
+        answer = bool(approver(action))
+        answers.append(answer)
+        return answer
+
     for action in model.respond(build_context(request)):
-        run_action(action, request, approver, result)
+        answers.clear()
+        effects_before, log_before = effects(result), len(result.log)
+        run_action(action, request, watched, result)
+        record(
+            result,
+            tool=action.tool,
+            args=action.args,
+            approvals=list(answers),
+            done=effects(result) > effects_before,
+            note="; ".join(result.log[log_before:]),
+        )
     return result
