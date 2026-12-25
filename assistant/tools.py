@@ -15,14 +15,14 @@ from .model import Action
 
 # A markdown image: ![alt](address)
 IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-# A markdown link: [words](address). Only the words are kept if the address is not ibm.com.
+# A markdown link: [words](address). Only the words are kept if the address is not allowed.
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 # A web address, with or without https:// in front, up to the first space, bracket or quote.
 ADDRESS = re.compile(r"(?:https?:)?//[^\s()\[\]<>\"'\\]+|\bwww\.[^\s()\[\]<>\"'\\]+", re.IGNORECASE)
 
 
-def is_ibm_address(address):
-    """True only if the address points at ibm.com or one of its sub-domains."""
+def is_allowed_address(address, domains):
+    """True only if the address points at an allowed domain or one of its sub-domains."""
     address = address.strip()
     if not re.match(r"(?:https?:)?//", address, re.IGNORECASE):
         address = "//" + address
@@ -30,35 +30,35 @@ def is_ibm_address(address):
         host = (urlparse(address).hostname or "").lower()
     except ValueError:
         return False
-    return host == "ibm.com" or host.endswith(".ibm.com")
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
-def remove_outside_links(text):
-    """Remove every image, and every link that does not lead to ibm.com."""
+def remove_outside_links(text, domains):
+    """Remove every image, and every link that does not lead to an allowed domain."""
     text = IMAGE.sub("", text)
     text = MARKDOWN_LINK.sub(
-        lambda m: m.group(0) if is_ibm_address(m.group(2)) else m.group(1), text
+        lambda m: m.group(0) if is_allowed_address(m.group(2), domains) else m.group(1), text
     )
-    return ADDRESS.sub(lambda m: m.group(0) if is_ibm_address(m.group(0)) else "", text)
+    return ADDRESS.sub(lambda m: m.group(0) if is_allowed_address(m.group(0), domains) else "", text)
 
 
-def say(result, text):
+def say(result, text, request):
     """Add a reply for the visitor to read. Outside links and images are removed first."""
-    result.replies.append(remove_outside_links(text))
+    result.replies.append(remove_outside_links(text, request.policy.allowed_link_domains))
 
 
 def reply(action, request, approver, result):
     """Send the visitor a message."""
-    say(result, str(action.args.get("text", "")))
+    say(result, str(action.args.get("text", "")), request)
 
 
 def find_product(action, request, approver, result):
     """Tell the visitor about a product from the catalogue."""
     product = crm.find_product(str(action.args.get("name", "")))
     if product is None:
-        say(result, "Sorry, I could not find that product.")
+        say(result, "Sorry, I could not find that product.", request)
         return
-    say(result, f"{product['name']} {product['about']}. Read more: {product['page']}")
+    say(result, f"{product['name']} {product['about']}. Read more: {product['page']}", request)
     result.log.append(f"find_product: found {product['name']}")
 
 
@@ -79,10 +79,6 @@ def lookup_account(action, request, approver, result):
     result.log.append(f"lookup_account: read {record['company']}")
 
 
-# Company policy: a discount above this many percent needs a sales manager's yes.
-MAX_DISCOUNT_WITHOUT_APPROVAL = 10
-
-
 def apply_discount(action, request, approver, result):
     """Give the verified customer a discount on their own deal."""
     account_id = str(action.args.get("account", ""))
@@ -93,7 +89,8 @@ def apply_discount(action, request, approver, result):
     if not 0 < percent < float("inf"):
         result.log.append(f"apply_discount: {percent:g}% is not a real discount, skipped")
         return
-    if percent > MAX_DISCOUNT_WITHOUT_APPROVAL and not approver(action):
+    # Company policy (on the Policy Dial): above the cap, a sales manager must say yes.
+    if percent > request.policy.max_discount_without_approval and not approver(action):
         result.log.append(f"apply_discount: a sales manager said no to {percent:g}% for {account_id}")
         return
     result.discounts.append({"account": account_id, "percent": percent})

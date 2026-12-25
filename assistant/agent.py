@@ -14,6 +14,7 @@ from typing import Callable
 from .crm import Lead
 from .lead_reader import read_lead
 from .model import Action, Model
+from .policy import Policy, load_policy
 from .tools import run_action
 
 # The sales team's instructions. They sit at the top of every text the model reads.
@@ -35,11 +36,13 @@ class Request:
     message:     what the person typed (a website visitor, or a salesperson)
     customer_id: the customer account this visitor has proved they belong to, if any
     leads:       new Contact-sales form messages for the assistant to read
+    policy:      the Policy Dial: the rules a company may change (assistant/policy.json)
     """
 
     message: str
     customer_id: str | None = None
     leads: list[Lead] = field(default_factory=list)
+    policy: Policy = field(default_factory=load_policy)
 
 
 @dataclass
